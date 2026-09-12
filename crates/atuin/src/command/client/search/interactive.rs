@@ -41,6 +41,8 @@ use semver::Version;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::cursor::Cursor;
+#[cfg(feature = "in-process")]
+use super::in_process_event;
 use super::engines::{AnySearchEngine, SearchEngine, SearchState};
 use super::history_list::{HistoryList, ListState, RowLayout};
 use super::inspector::Stats as InspectorStats;
@@ -81,7 +83,7 @@ impl TerminalInput {
         // A batch can arrive during a blocking poll. Keep polling the same
         // task across redraws so only one task listens for input.
         let poll = self.poll.get_or_insert_with(|| {
-            tokio::task::spawn_blocking(|| event::poll(Duration::from_millis(250)))
+            tokio::task::spawn_blocking(|| input_event_poll(Duration::from_millis(250)))
         });
         let ready = poll.await??;
         self.poll = None;
@@ -89,7 +91,7 @@ impl TerminalInput {
     }
 
     fn read(&mut self) -> std::io::Result<Event> {
-        self.queued.take().map_or_else(event::read, Ok)
+        self.queued.take().map_or_else(input_event_read, Ok)
     }
 }
 
@@ -2304,7 +2306,7 @@ pub async fn history(
                             || initial_search_mode != app.search_mode()) {
                             break;
                         }
-                        if !event::poll(Duration::ZERO)? {
+                        if !input_event_poll(Duration::ZERO)? {
                             break;
                         }
                     }
@@ -2535,6 +2537,31 @@ fn backslash_quote(s: &str) -> String {
     format!("'{}'", s.replace('\\', r"\\").replace('\'', r"\'"))
 }
 
+// The in-process TUI must not use `crossterm::event` directly: it installs a
+// SIGWINCH handler that is never removed, and its `parse_event`/`tty_fd` hooks
+// are crate-private. These wrappers keep the upstream event loop unchanged and
+// route it to our terminal source when the library is embedded.
+fn input_event_poll(timeout: Duration) -> std::io::Result<bool> {
+    #[cfg(feature = "in-process")]
+    {
+        in_process_event::poll(timeout)
+    }
+    #[cfg(not(feature = "in-process"))]
+    {
+        event::poll(timeout)
+    }
+}
+
+fn input_event_read() -> std::io::Result<Event> {
+    #[cfg(feature = "in-process")]
+    {
+        in_process_event::read()
+    }
+    #[cfg(not(feature = "in-process"))]
+    {
+        event::read()
+    }
+}
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;

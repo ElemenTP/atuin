@@ -25,10 +25,12 @@ use tracing::instrument;
 
 use super::history::{JsonStyle, ListMode};
 
+#[cfg(feature = "in-process")]
+mod in_process_event;
 mod engines;
 mod history_list;
 mod inspector;
-mod interactive;
+pub(crate) mod interactive;
 pub mod keybindings;
 mod syntax;
 mod whats_new;
@@ -368,12 +370,28 @@ impl Action {
 
 // This is supposed to more-or-less mirror the command line version, so ofc
 // it is going to have a lot of args
-async fn run_non_interactive(
+pub(crate) async fn run_non_interactive(
     settings: &Settings,
     filter_options: OptFilters<'_>,
     filter_modes: Option<&[FilterMode]>,
     query: &[String],
     db: &Sqlite,
+) -> Result<Vec<History>> {
+    let context = current_context(settings).await?;
+    run_non_interactive_with_context(settings, filter_options, query, db, context).await
+}
+
+/// In-process/library variant of `run_non_interactive`.
+///
+/// The shell integration cannot always rely on `$ATUIN_SESSION` being set
+/// (unit tests, early startup), so this lets the in-process session provide an
+/// explicit [`Context`] while sharing all of the upstream search behaviour.
+pub(crate) async fn run_non_interactive_with_context(
+    settings: &Settings,
+    filter_options: OptFilters<'_>,
+    query: &[String],
+    db: &Sqlite,
+    context: Context,
 ) -> Result<Vec<History>> {
     let current_dir;
     let current_dir_str;
@@ -385,8 +403,6 @@ async fn run_non_interactive(
     } else {
         filter_options.cwd
     };
-
-    let context = current_context(settings).await?;
 
     let opt_filter = OptFilters {
         cwd: dir,

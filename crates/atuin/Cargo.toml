@@ -76,6 +76,7 @@ default = [
     "wrapped-gfx",
 ]
 client = ["atuin-client", "dep:tokio-stream"]
+in-process = ["client", "atuin-client/in-process"]
 sync = ["atuin-client/sync"]
 daemon = ["dep:async-stream", "atuin-client/daemon", "atuin-daemon", "dep:tokio-util"]
 ai = [
@@ -186,6 +187,7 @@ indicatif = { workspace = true }
 itertools = { workspace = true }
 jiff = { workspace = true }
 locked-tripwire = { workspace = true }
+libc = "0.2"
 norm = { workspace = true }
 opentelemetry = { workspace = true, optional = true }
 opentelemetry-otlp = { workspace = true, optional = true }
