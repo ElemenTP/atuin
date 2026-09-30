@@ -315,6 +315,7 @@ dependencies = [
  "itertools 0.15.0",
  "jiff 1.0.1",
  "locked-tripwire",
+ "mio",
  "nix 0.28.0",
  "norm",
  "opentelemetry",
