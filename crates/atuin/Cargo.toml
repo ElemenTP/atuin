@@ -232,6 +232,11 @@ url = { workspace = true }
 uuid = { workspace = true }
 xxhash-rust = { workspace = true }
 
+[target.'cfg(unix)'.dependencies]
+# Readiness for the in-process TUI's terminal descriptor (epoll/kqueue).
+mio = { workspace = true }
+rustix = { workspace = true }
+
 # Enable tree-sitter shell parsing on platforms where tree-sitter's bundled C
 # compiles cleanly. tree-sitter 0.26's portable/endian.h fails on illumos,
 # Windows cross-compiles, and potentially other exotic targets.
@@ -239,9 +244,6 @@ xxhash-rust = { workspace = true }
 tree-sitter = { workspace = true }
 tree-sitter-bash = { workspace = true }
 tree-sitter-fish = { workspace = true }
-
-[target.'cfg(unix)'.dependencies]
-rustix = { workspace = true }
 
 [target.'cfg(target_env = "musl")'.dependencies]
 tikv-jemallocator = { workspace = true }

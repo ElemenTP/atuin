@@ -108,6 +108,10 @@ metrics = "0.25"
 metrics-exporter-prometheus = { version = "0.19", default-features = false }
 minijinja = "3"
 minspan = "0.1"
+# Readiness for the in-process TUI's terminal descriptor. mio is already in the
+# dependency graph through crossterm; it uses epoll on Linux and kqueue on
+# macOS, which is what crossterm's own mio-based event source uses.
+mio = { version = "1", features = ["os-ext", "os-poll"] }
 mlua = { version = "0.12", features = ["luau", "serde", "error-send"] }
 native-tls = "0.2"
 norm = { version = "0.1", features = ["fzf-v2"] }
