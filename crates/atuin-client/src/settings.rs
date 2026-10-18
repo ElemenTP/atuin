@@ -1057,7 +1057,7 @@ impl Default for Ui {
 
 #[allow(deprecated)]
 #[serde_as]
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 pub struct Settings {
     /// The directory that holds Atuin's data. The other paths default to files in it.
     #[serde_as(as = "RelativeTo<ConfigDir>")]
@@ -2352,7 +2352,6 @@ pub enum ValidationError {
     #[error(transparent)]
     Ui(#[from] UiValidationError),
 }
-
 
 #[cfg(test)]
 pub(crate) fn test_local_timeout() -> Duration {
