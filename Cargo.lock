@@ -323,6 +323,7 @@ dependencies = [
  "indicatif",
  "itertools 0.15.0",
  "jiff 1.1.1",
+ "libc",
  "locked-tripwire",
  "mio",
  "nix 0.28.0",
