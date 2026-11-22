@@ -552,7 +552,7 @@ impl Session {
                 include_duplicates,
                 authors: authors.as_slice_filter(),
                 shells: shells.as_slice_filter(),
-                timezone: settings.timezone,
+                timezone: settings.timezone.clone(),
                 dialect: settings.dialect,
             };
 
@@ -593,9 +593,10 @@ impl Session {
             let held = atuin_common::userio::log::Held::default();
             let _sink = atuin_common::userio::log::SINK.push(held.clone());
 
-            let mut theme_manager = ThemeManager::from_settings(&settings.theme);
-            let theme =
-                theme_manager.load_theme(settings.theme.name.as_str(), settings.theme.max_depth);
+            // v18.25 loads themes through a plain `ThemeManager`: the theme name
+            // is still `settings.theme.name`, but `theme.max_depth` is gone.
+            let mut theme_manager = ThemeManager::default();
+            let theme = theme_manager.load_theme(settings.theme.name.as_str());
             interactive::history(&[query], settings, db, &history_store, theme, &held).await
         });
 
