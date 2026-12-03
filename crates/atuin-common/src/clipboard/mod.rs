@@ -97,6 +97,15 @@ fn copy_with(
     terminal(text).map_err(CopyError::Terminal)
 }
 
+/// Ask the terminal to copy `text` with OSC 52, without trying the system clipboard.
+///
+/// This exists for callers that can't run the Linux clipboard helper, such as a
+/// library embedded in another process: the helper runs the `atuin` binary, and
+/// an embedded library isn't that binary.
+pub fn copy_to_terminal(text: &str) -> io::Result<()> {
+    osc52::copy(text)
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;

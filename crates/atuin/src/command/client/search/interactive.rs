@@ -2371,7 +2371,7 @@ pub async fn history(
                 None
             };
             if let Some(cmd) = cmd
-                && let Err(e) = atuin_common::clipboard::copy(&cmd)
+                && let Err(e) = copy_to_clipboard(&cmd)
             {
                 tracing::warn!(?e, "failed to copy to clipboard");
             }
@@ -2491,6 +2491,25 @@ fn input_event_read() -> std::io::Result<Event> {
         event::read()
     }
 }
+
+/// Copy `cmd` to the clipboard.
+///
+/// The in-process library runs inside the shell, where the Linux clipboard
+/// helper (which runs the `atuin` binary) isn't available: ask the terminal
+/// with OSC 52 instead, exactly like `atuin` does over SSH. macOS and Windows
+/// put text on the clipboard directly, so they keep the upstream path there.
+fn copy_to_clipboard(cmd: &str) -> Result<(), atuin_common::clipboard::CopyError> {
+    #[cfg(all(feature = "in-process", target_os = "linux"))]
+    {
+        atuin_common::clipboard::copy_to_terminal(cmd)
+            .map_err(atuin_common::clipboard::CopyError::Terminal)
+    }
+    #[cfg(not(all(feature = "in-process", target_os = "linux")))]
+    {
+        atuin_common::clipboard::copy(cmd)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
