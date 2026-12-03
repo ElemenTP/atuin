@@ -25,6 +25,25 @@ pub struct CopyError(#[from] Box<dyn Error + Send + Sync>);
 impl Clipboard {
     #[must_use]
     pub fn from_env() -> Self {
+        Self::from_env_with_persistent(true)
+    }
+
+    /// Like [`Self::from_env`], but without the Linux persistent helper
+    /// provider.
+    ///
+    /// The helper runs the current executable as `atuin __internal
+    /// persist-clipboard`; a library embedded in another process (the
+    /// in-process shell integration) has the shell as its executable, so it
+    /// must rely on OSC 52 (and tmux, when active) instead.
+    #[must_use]
+    pub fn from_env_embedded() -> Self {
+        Self::from_env_with_persistent(false)
+    }
+
+    fn from_env_with_persistent(use_persistent: bool) -> Self {
+        #[cfg(not(target_os = "linux"))]
+        let _ = use_persistent;
+
         let mut priorities: Vec<Box<dyn Provider>> = vec![Box::new(Osc52)];
 
         if let Some(tmux) = Tmux::find_active() {
@@ -33,7 +52,9 @@ impl Clipboard {
 
         if env::var_os("SSH_CONNECTION").is_none() {
             #[cfg(target_os = "linux")]
-            priorities.push(Box::new(Persistent::default()));
+            if use_persistent {
+                priorities.push(Box::new(Persistent::default()));
+            }
 
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             match Arboard::new() {
