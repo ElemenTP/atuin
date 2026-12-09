@@ -479,8 +479,10 @@ pub(crate) async fn handle_start_with_cwd(
     author_kind: Option<AuthorKind>,
     intent: Option<&str>,
 ) -> Result<Option<HistoryId>> {
-    let Some(h) = make_starting_history(
-        settings,
+    // Same two steps as [`start_history_entry`]: build the candidate, then let
+    // the settings-dependent normalization and filters (`prepare_for_storage`)
+    // decide whether it is stored.
+    let Some(mut h) = build_starting_history(
         command,
         author,
         author_kind,
@@ -490,6 +492,10 @@ pub(crate) async fn handle_start_with_cwd(
     ) else {
         return Ok(None);
     };
+
+    if !h.prepare_for_storage(settings) {
+        return Ok(None);
+    }
 
     handle_start(db, &h).await;
 
