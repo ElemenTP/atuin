@@ -386,7 +386,8 @@ pub(crate) async fn run_non_interactive(
     db: &Sqlite,
 ) -> Result<Vec<History>> {
     let context = current_context(settings).await?;
-    run_non_interactive_with_context(settings, filter_options, query, db, context).await
+    run_non_interactive_with_context(settings, filter_options, filter_modes, query, db, context)
+        .await
 }
 
 /// In-process/library variant of `run_non_interactive`.
@@ -397,6 +398,7 @@ pub(crate) async fn run_non_interactive(
 pub(crate) async fn run_non_interactive_with_context(
     settings: &Settings,
     filter_options: OptFilters<'_>,
+    filter_modes: Option<&[FilterMode]>,
     query: &[String],
     db: &Sqlite,
     context: Context,

@@ -283,7 +283,7 @@ struct SyncInfo {
 impl SyncInfo {
     pub async fn new(settings: &Settings) -> Self {
         let meta = settings.meta_store().await.ok();
-        let auth_state = auth_state(settings.is_hub_sync(), meta).await.into();
+        let auth_state = auth_state(settings.is_hub_sync(), meta.as_deref()).await.into();
 
         Self {
             auth_state,

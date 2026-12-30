@@ -554,12 +554,14 @@ impl Session {
                 shells: shells.as_slice_filter(),
                 timezone: settings.timezone.clone(),
                 dialect: settings.dialect,
+                exclude_id: None,
             };
 
             let query = [query];
             run_non_interactive_with_context(
                 settings,
                 opt_filter,
+                None,
                 &query,
                 &self.history_db,
                 context,
