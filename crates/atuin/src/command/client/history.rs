@@ -316,6 +316,84 @@ fn check_for_write_errors(write: Result<(), io::Error>) {
     }
 }
 
+/// Render history entries the way [`print_list`] prints them, into a byte
+/// buffer, without writing to stdout or exiting the process.
+///
+/// Used by the in-process search integration: unlike the CLI, a library must
+/// not terminate the embedding shell on a formatting error, and the caller
+/// receives the bytes as a value (so `--print0` can keep its NUL separators).
+/// The command text is always rendered literally, matching a non-terminal
+/// output stream.
+#[cfg(feature = "in-process")]
+pub(crate) fn render_list(
+    h: &[History],
+    list_mode: ListMode,
+    format: Option<&str>,
+    print0: bool,
+    reverse: bool,
+    tz: &TimeZoneSpec,
+) -> Result<Vec<u8>> {
+    let iterator = if reverse {
+        Box::new(h.iter().rev()) as Box<dyn Iterator<Item = &History>>
+    } else {
+        Box::new(h.iter()) as Box<dyn Iterator<Item = &History>>
+    };
+
+    let mut out = Vec::new();
+    let template = match list_mode {
+        ListMode::Json(framing) => {
+            let mut framer = JsonFramer::new(&mut out, framing)
+                .map_err(|err| eyre::eyre!("failed to write history as JSON: {err}"))?;
+            for history in iterator {
+                framer
+                    .write(history)
+                    .map_err(|err| eyre::eyre!("failed to write history as JSON: {err}"))?;
+            }
+            framer
+                .finish()
+                .map_err(|err| eyre::eyre!("failed to finish history JSON: {err}"))?;
+            return Ok(out);
+        }
+        ListMode::Human => Some(
+            format
+                .unwrap_or("{time} · {duration}\t{command}")
+                .replace("\\t", "\t"),
+        ),
+        ListMode::Regular => Some(
+            format
+                .unwrap_or("{time}\t{command}\t{duration}")
+                .replace("\\t", "\t"),
+        ),
+        ListMode::CmdOnly => None,
+    };
+
+    let parsed_fmt: ParsedFmt<'_> = match template.as_deref() {
+        Some(template) => ParsedFmt::new(template)
+            .map_err(|err| eyre::eyre!("invalid history format: {err}"))?,
+        None => std::iter::once(ParseSegment::Key("command")).collect(),
+    };
+
+    let entry_terminator = if print0 { "\0" } else { "\n" };
+    let tz = tz.time_zone();
+    let mut entry = String::new();
+    for history in iterator {
+        let fh = FmtHistory {
+            history,
+            cmd_format: CmdFormat::Literal,
+            tz: &tz,
+        };
+        entry.clear();
+        fmt::write(
+            &mut entry,
+            format_args!("{}{entry_terminator}", parsed_fmt.with_args(&fh)),
+        )
+        .map_err(|_| eyre::eyre!("failed to format history (unknown format key?)"))?;
+        out.extend_from_slice(entry.as_bytes());
+    }
+
+    Ok(out)
+}
+
 /// Type wrapper around `History` with formatting settings.
 #[derive(Clone, Copy, Debug)]
 struct FmtHistory<'a> {
@@ -691,7 +769,7 @@ pub(super) async fn cancel_history_entry(settings: &Settings, id: HistoryId) -> 
 /// running daemon serving a stale index. Otherwise we delete directly via the record store and
 /// rebuild the affected rows locally.
 #[cfg_attr(not(feature = "daemon"), allow(unused_variables))]
-pub(super) async fn delete_history_entries(
+pub(crate) async fn delete_history_entries(
     settings: &Settings,
     history_store: &HistoryStore,
     db: &Sqlite,

@@ -34,13 +34,16 @@ use atuin_client::settings::{
 use atuin_common::encryption::paseto_v4;
 use atuin_common::filter::OrFilter;
 use atuin_common::path::AbsPathBuf;
+pub use atuin_common::time::TimeZoneSpec;
 use eyre::{Result, eyre};
 use tokio::runtime::Runtime;
 use tokio::sync::Notify;
 
-use crate::command::client::history::{handle_end, handle_start_with_cwd};
-use crate::command::client::search::interactive;
-use crate::command::client::search::run_non_interactive_with_context;
+pub use crate::command::client::history::JsonStyle;
+use crate::command::client::history::{
+    ListMode, delete_history_entries, handle_end, handle_start_with_cwd, render_list,
+};
+use crate::command::client::search::{Action, interactive, run_non_interactive_with_context};
 use atuin_client::theme::ThemeManager;
 
 /// Which search UI [`Session::search`] should run.
@@ -105,6 +108,10 @@ pub struct SearchOptions {
     pub search_mode: Option<RequestedSearchMode>,
     /// Result filter mode (global/host/session/directory/workspace/...).
     pub filter_mode: Option<FilterMode>,
+    /// Ordered list of result filter modes (`--filter-modes`). When set, the
+    /// modes are searched in priority order; `None` falls back to the single
+    /// configured default. Non-interactive only, like the CLI.
+    pub filter_modes: Option<Vec<FilterMode>>,
     pub cwd: Option<String>,
     pub exclude_cwd: Option<String>,
     /// Include any of these exit codes (upstream repeatable `--exit`).
@@ -124,12 +131,30 @@ pub struct SearchOptions {
     pub authors: Vec<AuthorPattern>,
     /// Shell filters. An empty string matches commands with no recorded shell.
     pub shells: Vec<String>,
+    /// Override the configured time zone for `--before`/`--after` and output
+    /// times (`--timezone`/`--tz`). `None` uses the configured zone.
+    pub timezone: Option<TimeZoneSpec>,
+    /// Interactive TUI height override (`--inline-height`).
+    pub inline_height: Option<u16>,
     /// Interactive-only: mirror `atuin search --shell-up-key-binding` (used by
     /// the shell's UpArrow widget).
     pub shell_up_key_binding: bool,
     /// Interactive-only: mirror `atuin search --keymap-mode` (used by the
     /// zsh/pwsh vi widgets).
     pub keymap_mode: Option<KeymapMode>,
+    /// Delete every matched entry instead of printing it (`--delete`).
+    pub delete: bool,
+    /// Delete every history entry when no query is given (`--delete-it-all`).
+    pub delete_it_all: bool,
+    /// Output format flags mirroring `atuin search --human`, `--cmd-only`,
+    /// `--print0`, `--format` and `--style`. When none is set,
+    /// [`Session::render_search_output`] keeps the legacy command-only,
+    /// newline-separated FFI output.
+    pub human: bool,
+    pub cmd_only: bool,
+    pub print0: bool,
+    pub format: Option<String>,
+    pub style: Option<JsonStyle>,
 }
 
 impl SearchOptions {
@@ -482,12 +507,44 @@ impl Session {
     pub fn search(&self, options: SearchOptions) -> Result<SearchResult> {
         self.stats.search_calls.fetch_add(1, Ordering::Relaxed);
 
+        // Mirror the CLI's flag validation before doing any work.
+        if options.style.is_some()
+            && (options.human
+                || options.cmd_only
+                || options.format.is_some()
+                || options.print0
+                || options.delete
+                || options.delete_it_all
+                || matches!(options.mode, SearchMode::Interactive))
+        {
+            return Err(eyre!(
+                "--style cannot be used with --human, --cmd-only, --format, --print0, \
+                 --delete, --delete-it-all or --interactive"
+            ));
+        }
+        if options.delete_it_all && (options.limit.is_some() || options.offset.is_some()) {
+            return Err(eyre!("--delete-it-all cannot be used with --limit or --offset"));
+        }
+
+        let action = Action::from_flags(
+            !options.query.is_empty(),
+            options.delete,
+            options.delete_it_all,
+            options.limit.is_some(),
+            options.offset.is_some(),
+            options.include_duplicates,
+        )
+        .map_err(|e| eyre!("{e}"))?;
+
         let mut settings = (*self.settings).clone();
         if let Some(mode) = options.search_mode {
             settings.requested_search_mode = mode;
         }
         if let Some(filter_mode) = options.filter_mode {
             settings.filter_mode = Some(filter_mode);
+        }
+        if let Some(inline_height) = options.inline_height {
+            settings.inline_height = inline_height;
         }
         settings.shell_up_key_binding = options.shell_up_key_binding;
         if let Some(keymap_mode) = options.keymap_mode {
@@ -503,7 +560,9 @@ impl Session {
         let settings = Arc::new(settings);
 
         match options.mode {
-            SearchMode::NonInteractive => self.search_non_interactive(&settings, options),
+            SearchMode::NonInteractive => {
+                self.search_non_interactive(&settings, options, action)
+            }
             SearchMode::Interactive => self.search_interactive_tui(&settings, options.query),
         }
     }
@@ -513,6 +572,7 @@ impl Session {
         &self,
         settings: &Arc<Settings>,
         options: SearchOptions,
+        action: Action,
     ) -> Result<SearchResult> {
         // Destructure first so the non-query fields can be borrowed by
         // `OptFilters` while the query is moved into the query slice.
@@ -530,8 +590,14 @@ impl Session {
             include_duplicates,
             authors,
             shells,
+            filter_modes,
+            timezone,
             ..
         } = options;
+
+        let include_duplicates = include_duplicates || action.deletes();
+        let exclude_id = action.excluded_id();
+        let timezone = timezone.unwrap_or_else(|| settings.timezone.clone());
 
         let entries = self.rt().block_on(async move {
             let authors = OrFilter::from_list(authors).unwrap_or_default();
@@ -552,24 +618,69 @@ impl Session {
                 include_duplicates,
                 authors: authors.as_slice_filter(),
                 shells: shells.as_slice_filter(),
-                timezone: settings.timezone.clone(),
+                timezone: timezone.clone(),
                 dialect: settings.dialect,
-                exclude_id: None,
+                exclude_id,
             };
 
             let query = [query];
-            run_non_interactive_with_context(
+            let entries = run_non_interactive_with_context(
                 settings,
                 opt_filter,
-                None,
+                filter_modes.as_deref(),
                 &query,
                 &self.history_db,
                 context,
             )
-            .await
+            .await?;
+
+            if action.deletes() {
+                delete_history_entries(settings, &self.history_store, &self.history_db, entries)
+                    .await?;
+                Ok::<Vec<History>, eyre::Report>(Vec::new())
+            } else {
+                Ok(entries)
+            }
         })?;
 
         Ok(SearchResult::Entries(entries))
+    }
+
+    /// Render non-interactive search entries the way `atuin search` prints
+    /// them (`--human`, `--cmd-only`, `--print0`, `--format`, `--style`).
+    ///
+    /// Returns raw bytes so embedded callers can preserve NUL terminators from
+    /// `--print0`. When none of the output options is set, this keeps the
+    /// legacy command-only, newline-separated output used by the FFI.
+    pub fn render_search_output(
+        &self,
+        entries: &[History],
+        options: &SearchOptions,
+    ) -> Result<Vec<u8>> {
+        let any_output = options.human
+            || options.cmd_only
+            || options.print0
+            || options.format.is_some()
+            || options.style.is_some();
+        if !any_output {
+            let output = entries
+                .iter()
+                .map(|entry| entry.command.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            return Ok(output.into_bytes());
+        }
+
+        let timezone = options
+            .timezone
+            .clone()
+            .unwrap_or_else(|| self.settings.timezone.clone());
+        let list_mode = ListMode::from_flags(options.human, options.cmd_only, options.style);
+        let format = options
+            .format
+            .as_deref()
+            .unwrap_or(self.settings.history_format.as_str());
+        render_list(entries, list_mode, Some(format), options.print0, true, &timezone)
     }
 
     /// Interactive branch of [`Self::search`].

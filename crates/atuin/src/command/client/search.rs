@@ -308,7 +308,7 @@ impl Cmd {
 
 /// What `atuin search` does with the entries that it finds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Action {
+pub(crate) enum Action {
     /// Print the entries.
     List,
     /// Delete every entry that matches, including older runs of each command.
@@ -322,7 +322,7 @@ enum Action {
 
 /// Errors returned by [`Action::from_args`].
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
-enum DeleteArgsError {
+pub(crate) enum DeleteArgsError {
     #[error("{}", fl!("search-delete-needs-query"))]
     NoQuery,
     #[error("{}", fl!("search-delete-it-all-with-query"))]
@@ -336,26 +336,46 @@ impl Action {
     ///
     /// `query` is the query from the arguments, or from `ATUIN_QUERY` when they hold none.
     fn from_args(cmd: &Cmd, query: &[String]) -> Result<Self, DeleteArgsError> {
-        if !(cmd.delete || cmd.delete_it_all) {
+        Self::from_flags(
+            !query.is_empty(),
+            cmd.delete,
+            cmd.delete_it_all,
+            cmd.limit.is_some(),
+            cmd.offset.is_some(),
+            cmd.include_duplicates,
+        )
+    }
+
+    /// The in-process/library form of [`Self::from_args`]: the same flags,
+    /// without the CLI's parsed `Cmd`.
+    pub(crate) fn from_flags(
+        has_query: bool,
+        delete: bool,
+        delete_it_all: bool,
+        has_limit: bool,
+        has_offset: bool,
+        include_duplicates: bool,
+    ) -> Result<Self, DeleteArgsError> {
+        if !(delete || delete_it_all) {
             return Ok(Self::List);
         }
         // A `--limit` window bounds what `--delete` removes, so it may stand in for a query.
-        if cmd.delete && query.is_empty() && cmd.limit.is_none() {
+        if delete && !has_query && !has_limit {
             return Err(DeleteArgsError::NoQuery);
         }
-        if cmd.delete_it_all && !query.is_empty() {
+        if delete_it_all && has_query {
             return Err(DeleteArgsError::DeleteItAllWithQuery);
         }
-        if cmd.limit.is_none() && cmd.offset.is_none() {
+        if !has_limit && !has_offset {
             return Ok(Self::DeleteMatches);
         }
-        if !cmd.include_duplicates {
+        if !include_duplicates {
             return Err(DeleteArgsError::WindowWithoutDuplicates);
         }
         Ok(Self::DeleteWindow)
     }
 
-    const fn deletes(self) -> bool {
+    pub(crate) const fn deletes(self) -> bool {
         match self {
             Self::List => false,
             Self::DeleteMatches | Self::DeleteWindow => true,
@@ -368,7 +388,7 @@ impl Action {
     /// take a place in a deletion window. `ATUIN_HISTORY_ID` holds its id. Without a window,
     /// deletion removes the running command if it matches, so that a query that holds a secret
     /// leaves no trace in history.
-    fn excluded_id(self) -> Option<HistoryId> {
+    pub(crate) fn excluded_id(self) -> Option<HistoryId> {
         match self {
             Self::DeleteWindow => atuin_common::env::var("ATUIN_HISTORY_ID").ok()?.parse().ok(),
             Self::List | Self::DeleteMatches => None,
